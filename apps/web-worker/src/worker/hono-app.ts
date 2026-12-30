@@ -1,3 +1,4 @@
+import { registerServiceCredentials } from "./service-credentials.js";
 import { registerDevices } from "./devices.js";
 import { authorizeDevice, inspectDeviceAccess } from "./persistence/postgres/devices.js";
 import { registerManagement } from "./management.js";
@@ -104,6 +105,7 @@ export function createHonoApp(options: HonoAppOptions = {}): Hono<AppBindings> {
 
   registerMagicLinks(app, options.sessions);
   registerManagement(app);
+  registerServiceCredentials(app);
   registerDevices(app);
 
   app.get("/v1/repos/:repoId/branches/:branch/access", async context => {
