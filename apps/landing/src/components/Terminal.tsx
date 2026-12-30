@@ -5,7 +5,7 @@ type Seg = readonly [string, string]
 
 // [text, className]  ·  className '' renders as plain text
 const SCRIPT: Seg[] = [
-  ['$ ', 'dim'], ['wenvy push ', 'p'], ['api-keys production ', 'hl'], ['--api https://api.wenvy.dev\n', 'dim'],
+  ['$ ', 'dim'], ['wenvy push ', 'p'], ['snapshot.enc ', 'hl'], ['--branch production --remote-url https://api.wenvy.titancode.xyz\n', 'dim'],
   ['  resolving envelope chain  ssh key → team → repo …\n', 'dim'],
   ['  canonicalizing ', ''], ['14 keys', 'hl'], ['  sha256 ', 'dim'], ['9f2c4e…a17b\n', 'p'],
   ['  sealing snapshot  ', ''], ['XChaCha20-Poly1305', 'hl'], ['  (repo key v3)\n', 'dim'],
@@ -62,7 +62,7 @@ export function Terminal() {
 
   return (
     <div className="term" ref={host} role="img" aria-label="Terminal demonstration of wenvy push">
-      <div className="term__bar"><span /><span /><span /><b>api.wenvy.dev</b></div>
+      <div className="term__bar"><span /><span /><span /><b>api.wenvy.titancode.xyz</b></div>
       <pre className="term__body">
         {segs.map(([t, c], i) => (c ? <span key={i} className={c}>{t}</span> : <span key={i}>{t}</span>))}
         <span className="term__caret" />

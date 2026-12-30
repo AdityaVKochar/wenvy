@@ -4,7 +4,7 @@ import { z } from "zod";
 import { sha256Hex } from "@wenvy/domain";
 import { consumeTokenRequestSchema } from "@wenvy/contracts";
 import { PostgresSessions, type SessionStore } from "./persistence/postgres/web-sessions.js";
-import type { WorkerEnv } from "./worker-env.js";
+import { deployedDashboardOrigin, type WorkerEnv } from "./worker-env.js";
 
 export type WebContext = Context<{ Bindings: WorkerEnv }>;
 const lifetime = 600;
@@ -16,7 +16,7 @@ export function localApi(c: WebContext) {
 }
 
 export function dashboardOrigin(c: WebContext) {
-  return localApi(c) ? "http://" + new URL(c.req.url).hostname + ":4322" : "https://dash.wenvy.dev";
+  return localApi(c) ? "http://" + new URL(c.req.url).hostname + ":4322" : deployedDashboardOrigin(c.env);
 }
 
 export function cookieName(c: WebContext, name: string) {

@@ -35,7 +35,7 @@ import {
   type ServiceAccountTokenRecord,
   type ServiceAccountTokenRepository
 } from "./persistence/postgres/service-account-token-repository.js";
-import type { WorkerEnv } from "./worker-env.js";
+import { deployedDashboardOrigin, type WorkerEnv } from "./worker-env.js";
 
 type AppBindings = {
   Bindings: WorkerEnv;
@@ -73,7 +73,7 @@ export function createHonoApp(options: HonoAppOptions = {}): Hono<AppBindings> {
   app.use(
     "*",
     cors({
-      origin: isAllowedDashboardOrigin,
+      origin: (origin, context) => isAllowedDashboardOrigin(origin, context.env),
       credentials: true,
       allowMethods: ["GET", "POST", "PUT", "OPTIONS"],
       allowHeaders: [
@@ -460,11 +460,10 @@ export function createHonoApp(options: HonoAppOptions = {}): Hono<AppBindings> {
   return app;
 }
 
-function isAllowedDashboardOrigin(origin: string): string | undefined {
+function isAllowedDashboardOrigin(origin: string, env: WorkerEnv | undefined): string | undefined {
   if (
-    origin === "https://dash.wenvy.dev" ||
-    origin === "https://wenvy.dev" ||
-    origin === "https://www.wenvy.dev" ||
+    origin === deployedDashboardOrigin(env) ||
+    (!env?.WENVY_DASHBOARD_ORIGIN && (origin === "https://wenvy.dev" || origin === "https://www.wenvy.dev")) ||
     origin === "http://127.0.0.1:4322" ||
     origin === "http://localhost:4322"
   ) {

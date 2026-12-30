@@ -22,6 +22,7 @@
     "test:postgres": "bash tests/postgres/run.sh",
     "test:browser": "node tests/browser/web-sign-in.mjs",
     "test:watch": "vitest",
+    "worker:configure:titancode": "node scripts/configure-titancode-worker.mjs",
     "worker:dev": "wrangler dev",
     "worker:deploy": "wrangler deploy",
     "worker:types": "wrangler types"

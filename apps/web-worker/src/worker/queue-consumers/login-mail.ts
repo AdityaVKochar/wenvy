@@ -1,18 +1,21 @@
 import { z } from "zod";
-import type { WorkerEnv } from "../worker-env.js";
+import { deployedDashboardOrigin, type WorkerEnv } from "../worker-env.js";
 
 const messageSchema = z.object({
   kind: z.literal("invitation").optional(),
   deliveryId: z.string().uuid(),
   email: z.string().email(),
   token: z.string().regex(/^[a-f0-9]{64}$/u),
-  origin: z.enum(["https://dash.wenvy.dev", "http://127.0.0.1:4322", "http://localhost:4322"]),
+  origin: z.string(),
   expiresAt: z.string().datetime()
 });
 
 async function deliver(env: WorkerEnv, message: z.infer<typeof messageSchema>): Promise<number> {
   const local = env.LOCAL_MAIL_SINK === "true";
-  if (local !== message.origin.startsWith("http:")) return 400;
+  const trustedOrigin = local
+    ? message.origin === "http://127.0.0.1:4322" || message.origin === "http://localhost:4322"
+    : message.origin === deployedDashboardOrigin(env);
+  if (!trustedOrigin) return 400;
   const headers = new Headers({ "Content-Type": "application/json", "Idempotency-Key": message.deliveryId });
   if (!local) {
     if (!env.RESEND_API_KEY || !env.LOGIN_FROM) return 503;

@@ -33,6 +33,8 @@ type WorkerRoute =
       readonly zone_id?: string;
     };
 
+const testDeploymentZone = { WENVY_CLOUDFLARE_ZONE_NAME: "wenvy.dev", WENVY_API_HOSTNAME: "api.wenvy.dev" };
+
 describe("Cloudflare configuration regression", () => {
   it("uses --config when package scripts call wrangler from the Worker package", async () => {
     const packageJson = JSON.parse(
@@ -50,19 +52,14 @@ describe("Cloudflare configuration regression", () => {
     expect(config.triggers?.crons).toEqual(["0 */6 * * *", "*/5 * * * *"]);
   });
 
-  it("publishes the system Worker only on the api.wenvy.dev custom domain", async () => {
+  it("publishes the Worker only on the TitanCode API custom domain", async () => {
     const config = JSON.parse(await readFile("wrangler.jsonc", "utf8")) as WranglerConfig;
-    const routePatterns = (config.routes ?? []).map((route) => (typeof route === "string" ? route : route.pattern));
 
     expect(config.workers_dev).toBe(false);
-    expect(config.routes).toContainEqual({
-      pattern: "api.wenvy.dev",
+    expect(config.routes).toEqual([{
+      pattern: "api.wenvy.titancode.xyz",
       custom_domain: true
-    });
-    expect(routePatterns).not.toContain("wenvy.dev");
-    expect(routePatterns).not.toContain("wenvy.dev/*");
-    expect(routePatterns).not.toContain("www.wenvy.dev");
-    expect(routePatterns).not.toContain("www.wenvy.dev/*");
+    }]);
   });
 
   it("keeps queue producers and consumers pointing at the same named queues", async () => {
@@ -109,6 +106,7 @@ describe("Cloudflare configuration regression", () => {
       encoding: "utf8",
       env: {
         ...process.env,
+        ...testDeploymentZone,
         PATH: `${binDir}:${process.env.PATH ?? ""}`,
         WENVY_WRANGLER_CONFIG: configPath,
         WENVY_ENV_FILE: join(dir, "missing.env")
@@ -151,6 +149,7 @@ describe("Cloudflare configuration regression", () => {
       encoding: "utf8",
       env: {
         ...process.env,
+        ...testDeploymentZone,
         PATH: `${binDir}:${process.env.PATH ?? ""}`,
         WENVY_WRANGLER_CONFIG: configPath,
         WENVY_ENV_FILE: join(dir, "missing.env")
@@ -206,6 +205,7 @@ describe("Cloudflare configuration regression", () => {
       encoding: "utf8",
       env: {
         ...baseEnv,
+        ...testDeploymentZone,
         PATH: `${binDir}:${process.env.PATH ?? ""}`,
         WENVY_WRANGLER_CONFIG: configPath,
         WENVY_ENV_FILE: envPath
@@ -257,6 +257,7 @@ describe("Cloudflare configuration regression", () => {
       encoding: "utf8",
       env: {
         ...process.env,
+        ...testDeploymentZone,
         PATH: `${binDir}:${process.env.PATH ?? ""}`,
         WENVY_WRANGLER_CONFIG: configPath,
         WENVY_ENV_FILE: join(dir, "missing.env")

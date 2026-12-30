@@ -2,6 +2,8 @@
 
 Wenvy is a TypeScript-first, Cloudflare-native encrypted environment state platform.
 
+For the fork's Cloudflare setup, follow the [TitanCode deployment guide](docs/titancode-deployment.md).
+
 ## Layout
 
 - `apps/web-worker`: Cloudflare Worker, Hono routes, Durable Objects, Queues, Workflows.
@@ -28,7 +30,7 @@ For personal access, follow [CLI device sign-in](docs/cli-devices.md). CI can co
 
 ```bash
 npm install -g wenvy
-wenvy init --repo <repo-id> --branch main
+wenvy init --repo <repo-id> --branch main --remote-url https://api.wenvy.titancode.xyz
 export WENVY_TOKEN=<service-account-token>
 wenvy doctor
 ```

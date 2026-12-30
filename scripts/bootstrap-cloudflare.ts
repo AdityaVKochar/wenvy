@@ -96,8 +96,9 @@ interface ExistingCloudflareResources {
 loadLocalEnvFile();
 
 const configPath = process.env.WENVY_WRANGLER_CONFIG ?? "wrangler.jsonc";
-const expectedZoneName = process.env.WENVY_CLOUDFLARE_ZONE_NAME ?? "wenvy.dev";
-const expectedApiHostname = process.env.WENVY_API_HOSTNAME ?? `api.${expectedZoneName}`;
+const expectedZoneName = process.env.WENVY_CLOUDFLARE_ZONE_NAME ?? "titancode.xyz";
+const expectedApiHostname = process.env.WENVY_API_HOSTNAME ??
+  (expectedZoneName === "titancode.xyz" ? "api.wenvy.titancode.xyz" : `api.${expectedZoneName}`);
 const apply = process.argv.includes("--apply");
 const preflight = process.argv.includes("--preflight");
 
@@ -151,7 +152,7 @@ function main(): void {
   }
 
   if ((apply || preflight) && domainProblems.length > 0) {
-    process.stdout.write("Refusing to continue until domain bindings are safe for wenvy.dev.\n");
+    process.stdout.write(`Refusing to continue until domain bindings are safe for ${expectedZoneName}.\n`);
     process.exit(1);
   }
 

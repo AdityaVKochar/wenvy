@@ -1,6 +1,6 @@
 {
 	"$schema": "node_modules/wrangler/config-schema.json",
-	"name": "wenvy",
+	"name": "wenvy-titancode",
 	"main": "apps/web-worker/src/worker/worker-entry.ts",
 	"compatibility_date": "2026-06-13",
 	"compatibility_flags": [
@@ -9,10 +9,14 @@
 	"workers_dev": false,
 	"routes": [
 		{
-			"pattern": "api.wenvy.dev",
+			"pattern": "api.wenvy.titancode.xyz",
 			"custom_domain": true
 		}
 	],
+	"vars": {
+		"WENVY_DASHBOARD_ORIGIN": "https://dash.wenvy.titancode.xyz",
+		"WENVY_QUEUE_SUFFIX": "titancode"
+	},
 	"observability": {
 		"enabled": true
 	},
@@ -61,65 +65,65 @@
 	"r2_buckets": [
 		{
 			"binding": "WENVY_BLOBS",
-			"bucket_name": "wenvy-blobs-dev"
+			"bucket_name": "wenvy-blobs-titancode"
 		},
 		{
 			"binding": "WENVY_LOGS",
-			"bucket_name": "wenvy-logs-dev"
+			"bucket_name": "wenvy-logs-titancode"
 		}
 	],
 	"kv_namespaces": [
 		{
 			"binding": "WENVY_CONFIG_CACHE",
-			"id": "74c614208bf94677af9460722366f03a"
+			"id": "replace-with-titancode-kv-namespace-id"
 		}
 	],
 	"queues": {
 		"producers": [
 			{
 				"binding": "GITHUB_SYNC_QUEUE",
-				"queue": "wenvy-github-sync-dev"
+				"queue": "wenvy-github-sync-titancode"
 			},
 			{
 				"binding": "AUDIT_QUEUE",
-				"queue": "wenvy-audit-dev"
+				"queue": "wenvy-audit-titancode"
 			},
 			{
 				"binding": "ENVELOPE_CHECK_QUEUE",
-				"queue": "wenvy-envelope-check-dev"
+				"queue": "wenvy-envelope-check-titancode"
 			},
 			{
 				"binding": "EMAIL_QUEUE",
-				"queue": "wenvy-email-dev"
+				"queue": "wenvy-email-titancode"
 			},
 			{
 				"binding": "ROTATION_QUEUE",
-				"queue": "wenvy-rotation-dev"
+				"queue": "wenvy-rotation-titancode"
 			}
 		],
 		"consumers": [
 			{
-				"queue": "wenvy-github-sync-dev",
+				"queue": "wenvy-github-sync-titancode",
 				"max_batch_size": 10,
 				"max_batch_timeout": 5
 			},
 			{
-				"queue": "wenvy-audit-dev",
+				"queue": "wenvy-audit-titancode",
 				"max_batch_size": 25,
 				"max_batch_timeout": 5
 			},
 			{
-				"queue": "wenvy-envelope-check-dev",
+				"queue": "wenvy-envelope-check-titancode",
 				"max_batch_size": 10,
 				"max_batch_timeout": 10
 			},
 			{
-				"queue": "wenvy-email-dev",
+				"queue": "wenvy-email-titancode",
 				"max_batch_size": 25,
 				"max_batch_timeout": 1
 			},
 			{
-				"queue": "wenvy-rotation-dev",
+				"queue": "wenvy-rotation-titancode",
 				"max_batch_size": 10,
 				"max_batch_timeout": 5
 			}
@@ -128,14 +132,14 @@
 	"workflows": [
 		{
 			"binding": "KEY_ROTATION_WORKFLOW",
-			"name": "wenvy-rotation-dev",
+			"name": "wenvy-rotation-titancode",
 			"class_name": "RotationWorkflow"
 		}
 	],
 	"hyperdrive": [
 		{
 			"binding": "WENVY_DB",
-			"id": "04c9ca797f934a5dafea102a58bfeba3"
+			"id": "replace-with-titancode-hyperdrive-id"
 		}
 	]
 }

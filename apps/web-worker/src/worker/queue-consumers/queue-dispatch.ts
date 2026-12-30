@@ -23,20 +23,21 @@ export async function dispatchQueue(
   _ctx: ExecutionContext,
   options: QueueDispatchOptions = {}
 ): Promise<void> {
+  const suffix = env.WENVY_QUEUE_SUFFIX ?? "dev";
   switch (batch.queue) {
-    case "wenvy-github-sync-dev":
+    case `wenvy-github-sync-${suffix}`:
       await acknowledgeBatch(batch);
       return;
-    case "wenvy-audit-dev":
+    case `wenvy-audit-${suffix}`:
       await persistAuditBatch(batch, options.auditEventRepository ?? createAuditEventRepository(env));
       return;
-    case "wenvy-envelope-check-dev":
+    case `wenvy-envelope-check-${suffix}`:
       await acknowledgeBatch(batch);
       return;
-    case "wenvy-email-dev":
+    case `wenvy-email-${suffix}`:
       await sendLoginMail(batch, env);
       return;
-    case "wenvy-rotation-dev":
+    case `wenvy-rotation-${suffix}`:
       await processRotationBatch(batch, env, options.rotationJobRepository ?? createRotationJobRepository(env));
       return;
     default:

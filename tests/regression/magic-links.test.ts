@@ -3,6 +3,7 @@ import { createHonoApp } from "../../apps/web-worker/src/worker/hono-app.js";
 import { AuthTokenCoordinator } from "../../apps/web-worker/src/worker/durable-objects/auth-token-coordinator.js";
 import { RateLimitCoordinator } from "../../apps/web-worker/src/worker/durable-objects/rate-limit-coordinator.js";
 import { sendLoginMail } from "../../apps/web-worker/src/worker/queue-consumers/login-mail.js";
+import { dispatchQueue } from "../../apps/web-worker/src/worker/queue-consumers/queue-dispatch.js";
 import type { SessionStore } from "../../apps/web-worker/src/worker/persistence/postgres/web-sessions.js";
 import type { WorkerEnv } from "../../apps/web-worker/src/worker/worker-env.js";
 
@@ -31,7 +32,7 @@ function namespace(Coordinator: typeof AuthTokenCoordinator | typeof RateLimitCo
   };
 }
 
-function loginHarness(issue?: SessionStore["issue"]) {
+function loginHarness(issue?: SessionStore["issue"], deployment?: Pick<WorkerEnv, "WENVY_DASHBOARD_ORIGIN" | "WENVY_QUEUE_SUFFIX">) {
   const redeemed = new Set<string>();
   const issueOnce: SessionStore["issue"] = async (_email, _hash, _agent, _seconds, login) => {
     if (!login || redeemed.has(login.tokenHash)) return false;
@@ -47,9 +48,10 @@ function loginHarness(issue?: SessionStore["issue"]) {
     RATE_LIMIT_COORDINATOR: namespace(RateLimitCoordinator),
     EMAIL_QUEUE: { send },
     RESEND_API_KEY: "disposable",
-    LOGIN_FROM: "example@example.test"
+    LOGIN_FROM: "example@example.test",
+    ...deployment
   } as unknown as WorkerEnv;
-  const post = (action: string, body: unknown, cookie = "", origin = "https://dash.wenvy.dev") =>
+  const post = (action: string, body: unknown, cookie = "", origin = env.WENVY_DASHBOARD_ORIGIN ?? "https://dash.wenvy.dev") =>
     app.request("https://api.wenvy.dev/v1/auth/magic-link/" + action, {
       method: "POST", headers: { origin, cookie, "content-type": "application/json" }, body: JSON.stringify(body)
     }, env);
@@ -58,6 +60,35 @@ function loginHarness(issue?: SessionStore["issue"]) {
 }
 
 afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
+
+it("allows the configured dashboard to sign in through the deployment's email queue", async () => {
+  const dashboard = "https://dash.wenvy.titancode.xyz";
+  const { post, env, send, request } = loginHarness(undefined, {
+    WENVY_DASHBOARD_ORIGIN: dashboard,
+    WENVY_QUEUE_SUFFIX: "titancode"
+  });
+  for (const origin of ["https://dash.wenvy.dev", "https://wenvy.titancode.xyz", "https://other.wenvy.titancode.xyz"]) {
+    const rejected = await post("request", { email: "test@example.test" }, "", origin);
+    expect(rejected.status).toBe(403);
+    expect(rejected.headers.get("access-control-allow-origin")).toBeNull();
+  }
+  expect(send).not.toHaveBeenCalled();
+
+  const response = await request();
+  expect(response.status).toBe(202);
+  expect(response.headers.get("access-control-allow-origin")).toBe(dashboard);
+  const delivery = vi.fn<typeof fetch>().mockResolvedValue(new Response("{}"));
+  vi.stubGlobal("fetch", delivery);
+  const queued = { body: send.mock.calls[0]![0], ack: vi.fn(), attempts: 1 };
+  const batch = { queue: "wenvy-email-titancode", messages: [queued] } as unknown as MessageBatch<unknown>;
+  await dispatchQueue(batch, env, {} as ExecutionContext);
+  expect(queued.ack).toHaveBeenCalledOnce();
+  const mail = JSON.parse(delivery.mock.calls[0]![1]!.body as string) as { text: string };
+  const token = mail.text.split(`${dashboard}/#login=`)[1];
+  expect(token).toMatch(/^[a-f0-9]{64}$/u);
+  const cookie = response.headers.get("set-cookie")!.split(";")[0];
+  expect((await post("consume", { token }, cookie)).status).toBe(200);
+});
 
 it("binds a queued link to the initiating cookie and redeems it once under contention", async () => {
   const { post, env, send, request } = loginHarness();

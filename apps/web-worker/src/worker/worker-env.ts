@@ -46,6 +46,8 @@ export interface WorkerEnv {
   readonly WENVY_BLOBS: R2Bucket;
   readonly WENVY_LOGS: R2Bucket;
   readonly WENVY_CONFIG_CACHE: KVNamespace;
+  readonly WENVY_DASHBOARD_ORIGIN?: string;
+  readonly WENVY_QUEUE_SUFFIX?: string;
   readonly AUTH_TOKEN_COORDINATOR: DurableObjectNamespace;
   readonly REPO_BRANCH_COORDINATOR: DurableObjectNamespace;
   readonly RATE_LIMIT_COORDINATOR: DurableObjectNamespace;
@@ -60,4 +62,8 @@ export interface WorkerEnv {
   readonly ROTATION_QUEUE: Queue<RotationWorkflowParams>;
   readonly KEY_ROTATION_WORKFLOW: WorkflowBinding<RotationWorkflowParams>;
   readonly GITHUB_WEBHOOK_SECRET?: string;
+}
+
+export function deployedDashboardOrigin(env: WorkerEnv | undefined): string {
+  return env?.WENVY_DASHBOARD_ORIGIN ?? "https://dash.wenvy.dev";
 }
