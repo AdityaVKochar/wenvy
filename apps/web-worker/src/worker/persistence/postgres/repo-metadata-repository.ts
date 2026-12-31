@@ -307,7 +307,7 @@ interface TeamScope {
   organizationId: string;
   teamId: string;
 }
-interface RepositoryScope extends TeamScope {
+export interface RepositoryScope extends TeamScope {
   repoId: string;
 }
 
@@ -329,7 +329,7 @@ export async function provisionRepository(actor: Actor, scope: TeamScope, id: st
   return { id, name, archivedAt: null };
 }
 
-async function requireRepository(actor: Actor, scope: RepositoryScope, write: boolean) {
+export async function requireRepository(actor: Actor, scope: RepositoryScope, write: boolean) {
   if (write) await lockOrganization(actor.db, scope.organizationId);
   await requireRole(actor, scope, write ? "admin" : "viewer");
   const result = await actor.db.query(

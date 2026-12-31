@@ -18,6 +18,7 @@ describe("HTTP contracts regression", () => {
       "/v1/cli/logout",
       "/v1/cli/prove",
       "/v1/envelopes/validate",
+      "/v1/manage/branch-policies",
       "/v1/manage/branches",
       "/v1/manage/devices",
       "/v1/manage/devices/preview",

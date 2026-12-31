@@ -24,3 +24,7 @@ export const renameRepository = repositoryScope.extend({ name: createOrganizatio
 export const branchName = z.string().max(128)
   .regex(/^(?!.*\.\.)(?!.*[./]$)[A-Za-z0-9_-][A-Za-z0-9_.-]*(\/[A-Za-z0-9_-][A-Za-z0-9_.-]*)*$/u);
 export const createBranch = repositoryScope.extend({ name: branchName });
+
+export const branchPattern = z.string().max(130).refine(pattern =>
+  pattern === "*" || branchName.safeParse(pattern.endsWith("/*") ? pattern.slice(0, -2) : pattern).success,
+  "Use an exact branch name, a prefix followed by /*, or *");

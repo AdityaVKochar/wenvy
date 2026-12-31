@@ -3,3 +3,4 @@ export * from "./openapi-document.js";
 export * from "./management.js";
 export * from "./devices.js";
 export * from "./service-credentials.js";
+export * from "./branch-policies.js";

@@ -1,10 +1,11 @@
+import { listBranchPolicies, saveBranchPolicies } from "./persistence/postgres/branch-policies.js";
 import type { Hono } from "hono";
 import type { z } from "zod";
 import { sha256Hex } from "@wenvy/domain";
 import {
   cancelInvitation, changeRole, consumeTokenRequestSchema, createOrganization, createTeam,
   issueInvitation, memberScope, organizationScope, createRepository, renameRepository,
-  teamScope, repositoryScope, createBranch
+  teamScope, repositoryScope, createBranch, saveBranchPoliciesSchema
 } from "@wenvy/contracts";
 import { allow, dashboardOnly, dashboardOrigin, randomToken, sessionHash, type WebContext } from "./magic-link.js";
 import { currentWebSession, transaction } from "./persistence/postgres/web-sessions.js";
@@ -182,6 +183,21 @@ export function registerManagement(app: Hono<{ Bindings: WorkerEnv }>) {
     const scope = await body(c, repositoryScope);
     const target = { type: "repository", id: scope.repoId, organizationId: scope.organizationId };
     return manage(c, "repository.archive", target, actor => updateRepository(actor, scope, "archive"));
+  });
+
+  app.get("/v1/manage/branch-policies", c => {
+    const scope = repositoryScope.parse(c.req.query());
+    return manage(c, "branch-policy.list", { type: "repository", id: scope.repoId },
+      actor => listBranchPolicies(actor, scope));
+  });
+
+  app.post("/v1/manage/branch-policies", async c => {
+    const input = await body(c, saveBranchPoliciesSchema);
+    const target = {
+      type: "repository", id: input.repoId, organizationId: input.organizationId,
+      metadata: { expectedVersion: input.expectedVersion }
+    };
+    return manage(c, "branch-policy.save", target, actor => saveBranchPolicies(actor, input));
   });
 
   app.get("/v1/manage/branches", c => {

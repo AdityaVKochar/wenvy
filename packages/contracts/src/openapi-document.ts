@@ -1,3 +1,4 @@
+import { branchPolicyVersionSchema, saveBranchPoliciesSchema } from "./branch-policies.js";
 import * as credentials from "./service-credentials.js";
 import * as devices from "./devices.js";
 import { z } from "zod";
@@ -88,6 +89,7 @@ export const openApiDocument = {
       }
     },
     schemas: {
+      BranchPolicyVersion: z.toJSONSchema(branchPolicyVersionSchema),
       RepositoryAccessResponse: z.toJSONSchema(repositoryAccessResponseSchema),
       ErrorResponse: {
         type: "object",
@@ -428,6 +430,16 @@ export const openApiDocument = {
     },
     "/v1/manage/repositories/archive": {
       post: dashboardOperation("archiveRepository", "Archive a repository", management.repositoryScope)
+    },
+    "/v1/manage/branch-policies": {
+      get: {
+        ...dashboardOperation("listBranchPolicies", "Read the current repository branch policy set", undefined, management.repositoryScope),
+        responses: { "200": jsonResponse("BranchPolicyVersion"), ...errorResponses }
+      },
+      post: {
+        ...dashboardOperation("saveBranchPolicies", "Save a new repository branch policy version", saveBranchPoliciesSchema),
+        responses: { "200": jsonResponse("BranchPolicyVersion"), ...errorResponses }
+      }
     },
     "/v1/manage/branches": {
       get: dashboardOperation("listBranches", "List repository branch heads", undefined, management.repositoryScope),
