@@ -33,6 +33,22 @@ At ACM‑VIT, we prioritize clarity, impact, and collaboration.
 
 ---
 
+## Pull request checks
+
+The Checks workflow runs on pull requests and pushes to main. It uses Node 24
+and the pnpm version pinned in package.json. The workspace validation covers
+type checking, regression tests, migrations against disposable PostgreSQL,
+and the build. PostgreSQL and OpenSSH tools must be on PATH to run the full
+suite locally.
+
+```bash
+pnpm install --frozen-lockfile
+pnpm check
+pnpm test --testTimeout 25000
+pnpm test:postgres
+pnpm build
+```
+
 ## Hacktoberfest
 - For deatails about rules regarding Hacktoberfest visit:
 https://hacktoberfest.com/participation
