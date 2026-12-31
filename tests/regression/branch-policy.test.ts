@@ -56,6 +56,23 @@ describe("branch policy regression", () => {
     expect(resolveBranchPolicy("feature/new-flow", policies)?.branchPattern).toBe("*");
   });
 
+  it("uses the longest prefix and honors an explicit branch read restriction", () => {
+    const release = policies[1]!;
+    const restricted = {
+      ...release,
+      branchPattern: "release/private/*",
+      rules: release.rules.map(rule => rule.role === "viewer" ? { ...rule, canRead: false } : rule)
+    };
+    const candidates = [...policies, restricted];
+    expect(resolveBranchPolicy("release/private/v1", candidates)?.branchPattern).toBe("release/private/*");
+    expect(evaluateBranchAccess({
+      role: "viewer", branchName: "release/private/v1", operation: "read", policies: candidates
+    })).toMatchObject({ allowed: false, reason: "role-denied" });
+    expect(evaluateBranchAccess({
+      role: "viewer", branchName: "release/public", operation: "read", policies: candidates
+    })).toMatchObject({ allowed: true });
+  });
+
   it("default-denies unmatched write operations to non-admin roles", () => {
     const decision = evaluateBranchAccess({
       role: "editor",

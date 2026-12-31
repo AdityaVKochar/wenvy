@@ -191,6 +191,49 @@ describe.skipIf(!url)("management on migrated PostgreSQL", () => {
     expect(audit).toBe("service-token.rotate");
   }, 20000);
 
+  it("isolates repository policy versions and rejects concurrent edits of the same version", async () => {
+    const team = await create("policy-team");
+    const outside = await create("policy-outside", "other");
+    const repo = await call("owner", "repositories", { ...team, name: "policy-repository" });
+    const scope = { ...team, repoId: repo.id };
+    const route = "branch-policies?" + new URLSearchParams(scope);
+    await join(team, "viewer", "viewer");
+
+    const initial = await call("viewer", route);
+    expect(initial.version).toBe(0);
+    expect(initial.policies.map((policy: { branchPattern: string }) => policy.branchPattern))
+      .toEqual(["main", "dev", "staging", "production"]);
+    expect(initial.policies[3]).toMatchObject({ isProtected: true, requiredApprovals: 2 });
+    await call("other", route, undefined, 403);
+    await call("other", "branch-policies?" + new URLSearchParams({ ...outside, repoId: repo.id }), undefined, 403);
+
+    const policies = initial.policies.map((policy: { branchPattern: string }) =>
+      policy.branchPattern === "main" ? { ...policy, freezeWrites: true } : policy);
+    const change = { ...scope, expectedVersion: initial.version, policies };
+    await call("viewer", "branch-policies", change, 403);
+    await call("owner", "branch-policies", { ...change, policies: [policies[0], policies[0]] }, 400);
+    const attempts = await Promise.all([
+      request("owner", "branch-policies", change),
+      request("owner", "branch-policies", { ...change, policies: [policies[0]] })
+    ]);
+    expect(attempts.map(response => response.status).sort()).toEqual([200, 409]);
+    const saved = await call("viewer", route);
+    expect(saved.version).toBe(1);
+    expect(saved.policies[0]).toMatchObject({ branchPattern: "main", freezeWrites: true });
+
+    await call("owner", "branch-policies", { ...change, expectedVersion: saved.version, policies: [] });
+    const current = await call("owner", route);
+    expect(current).toMatchObject({ version: 2, policies: [] });
+    expect(sql("-c", "SELECT count(*) FROM repository_branch_policy_versions WHERE repository_id='" + repo.id + "'"))
+      .toBe("2");
+    expect(sql("-c", "SELECT count(*) FROM audit_events WHERE target_id='" + repo.id +
+      "' AND action='branch-policy.save' AND result='success'")).toBe("2");
+
+    await call("owner", "repositories/archive", scope);
+    await call("owner", "branch-policies", { ...change, expectedVersion: 2 }, 409);
+    expect((await call("viewer", route)).version).toBe(2);
+  });
+
   it("prunes old inactive sessions without removing active or recently inactive sessions", async () => {
     const sessions = new PostgresSessions(url);
     for (const id of ["old-expired", "old-revoked", "recent-expired", "active"]) {

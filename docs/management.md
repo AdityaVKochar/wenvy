@@ -107,3 +107,19 @@ WHERE id = :'account_id' AND organization_id IS NULL;
 Do not infer ownership from names or bearer tokens. Split accounts spanning multiple
 organizations and reissue their credentials separately. Check branch heads and a read
 with an authorized token before resuming writes.
+
+## Repository branch policy drafts
+
+`GET /v1/manage/branch-policies` returns the current policy set for a repository.
+Pass `organizationId`, `teamId`, and `repoId` as query parameters. A repository
+with no saved policies returns version 0. Its template covers `main` and `dev`
+as development branches, `staging` with one approval, and `production` with
+two approvals and direct editor writes disabled.
+
+Team admins and owners can use `POST /v1/manage/branch-policies` with the same
+scope, `expectedVersion` from the last read, and the full `policies` array.
+See `/openapi.json` for the rule fields. A stale version returns HTTP 409.
+Each successful edit stores a new version and writes an audit event.
+
+Saved policies are available for review. Sync authorization will use them
+after the policy enforcement change lands.

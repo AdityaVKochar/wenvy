@@ -110,7 +110,7 @@ function isOperationAllowed(
 ): boolean {
   switch (operation) {
     case "read":
-      return rule.canRead || canRead(role);
+      return rule.canRead && canRead(role);
     case "write":
       return rule.canWrite && canWrite(role);
     case "merge":
