@@ -148,6 +148,45 @@ try {
     return response.json();
   }, { url: api + "/v1/manage/" + path, body });
   const org = await manage("organizations", { name: "Browser test", slug: crypto.randomUUID() });
+  const team = await manage("teams", { organizationId: org.id, name: "Build", slug: "build" });
+  await manage("repositories", { organizationId: org.id, teamId: team.id, name: "browser-build" });
+  await first.getByRole("link", { name: "tokens" }).click();
+  await first.getByLabel("Account name").fill("Browser CI");
+  await button(first, "Create service account").click();
+  await first.getByLabel("Repository", { exact: true }).selectOption({ label: "browser-build" });
+  await button(first, "Issue token").click();
+  const issued = first.getByLabel("New credential");
+  await issued.waitFor();
+  const credential = await issued.inputValue();
+  assert.ok(credential.length >= 32);
+  assert.equal(await first.evaluate(value =>
+    [localStorage, sessionStorage].some(storage => JSON.stringify(storage).includes(value)), credential), false);
+
+  await first.getByRole("link", { name: "overview" }).click();
+  await issued.waitFor({ state: "detached" });
+  await first.getByRole("link", { name: "tokens" }).click();
+  await first.getByLabel("Service account", { exact: true }).selectOption({ label: "Browser CI" });
+  await button(first, "Rotate").waitFor();
+  assert.equal(await issued.count(), 0);
+  await first.reload();
+  await first.getByRole("link", { name: "tokens" }).click();
+  await first.getByLabel("Service account", { exact: true }).selectOption({ label: "Browser CI" });
+  assert.equal(await issued.count(), 0);
+
+  first.once("dialog", dialog => dialog.accept());
+  await button(first, "Rotate").click();
+  assert.notEqual(await issued.inputValue(), credential);
+  first.once("dialog", dialog => dialog.accept());
+  await button(first, "Revoke").last().click();
+  await first.getByText("Token revoked.", { exact: true }).waitFor();
+  await issued.waitFor({ state: "detached" });
+  first.once("dialog", dialog => dialog.accept());
+  await button(first, "Suspend account").click();
+  await first.getByText("Account suspended.", { exact: true }).waitFor();
+  first.once("dialog", dialog => dialog.accept());
+  await button(first, "Resume account").click();
+  await first.getByText("Account resumed.", { exact: true }).waitFor();
+  await first.getByRole("link", { name: "account" }).click();
   if (process.env.WENVY_TEST_CLI_ORIGIN) await testCliDevice(first, manage, org, process.env.WENVY_TEST_CLI_ORIGIN, database);
   await manage("invitations", { organizationId: org.id, email: recipient, role: "member" });
   const deadline = Date.now() + 30000;
@@ -160,6 +199,9 @@ try {
   await invited.getByLabel("Invitation code").fill(invitation.text.split("\n").at(-1));
   await button(invited, "Accept invitation").click();
   await invited.getByText("Invitation accepted.").waitFor();
+  await invited.getByRole("link", { name: "tokens" }).click();
+  await invited.getByText("You need organization admin access to manage service accounts.").waitFor();
+  assert.equal(await button(invited, "Create service account").count(), 0);
   await invited.context().close();
 
   const second = await device();
