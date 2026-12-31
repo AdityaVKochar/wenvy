@@ -1,3 +1,4 @@
+import { branchPolicyAccess } from "./persistence/postgres/branch-policy-access.js";
 import { registerServiceCredentials } from "./service-credentials.js";
 import { registerDevices } from "./devices.js";
 import { authorizeDevice, inspectDeviceAccess } from "./persistence/postgres/devices.js";
@@ -48,12 +49,15 @@ interface HonoAppOptions {
   readonly serviceAccountTokenRepository?: ServiceAccountTokenRepository;
 }
 
-type SyncActor =
+type SyncActor = { policyVersion: number } & (
   | { actorType: "service-account"; actorServiceAccountId: string; organizationId?: string }
-  | { actorType: "user"; actorUserId: string; organizationId: string; deviceId: string };
+  | { actorType: "user"; actorUserId: string; organizationId: string; deviceId: string });
 
 function auditIdentity(actor: SyncActor) {
-  if (actor.actorType === "service-account") return actor;
+  if (actor.actorType === "service-account") {
+    return { actorType: actor.actorType, actorServiceAccountId: actor.actorServiceAccountId,
+      ...(actor.organizationId && { organizationId: actor.organizationId }) };
+  }
   return { actorType: actor.actorType, actorUserId: actor.actorUserId, organizationId: actor.organizationId };
 }
 
@@ -121,7 +125,7 @@ export function createHonoApp(options: HonoAppOptions = {}): Hono<AppBindings> {
     const validPushBranch = branchName.safeParse(branch).success;
 
     if (/^wd1_[a-f0-9]{64}$/u.test(token)) {
-      const access = await inspectDeviceAccess(context.env.WENVY_DB.connectionString, token, repoId);
+      const access = await inspectDeviceAccess(context.env.WENVY_DB.connectionString, token, repoId, branch);
       return access
         ? context.json({ pull: access.pull, push: access.push && validPushBranch })
         : context.json({ error: "invalid-or-expired-device-session" }, 401);
@@ -137,15 +141,15 @@ export function createHonoApp(options: HonoAppOptions = {}): Hono<AppBindings> {
 
     const input = { token: record.policy, branchName: branch, now };
     return context.json({
-      pull: authorizeServiceAccount({ ...input, operation: "pull" }).allowed,
-      push: validPushBranch && authorizeServiceAccount({ ...input, operation: "push" }).allowed
+      pull: authorizeServiceAccount({ ...input, operation: "pull" }).allowed && tokenPolicyAccess(record, branch, "pull").allowed,
+      push: validPushBranch && authorizeServiceAccount({ ...input, operation: "push" }).allowed && tokenPolicyAccess(record, branch, "push").allowed
     });
   });
 
   app.post("/v1/repos/:repoId/branches/:branch/push/intent", async (context) => {
     const repoId = context.req.param("repoId");
     const branch = context.req.param("branch");
-    await requireSyncAuthorization(context, options, {
+    const actor = await requireSyncAuthorization(context, options, {
       repoId,
       branch,
       operation: "push",
@@ -160,7 +164,8 @@ export function createHonoApp(options: HonoAppOptions = {}): Hono<AppBindings> {
       body: JSON.stringify({
         repoId,
         branch,
-        ...input
+        ...input,
+        policyVersion: actor.policyVersion
       })
     });
   });
@@ -188,6 +193,7 @@ export function createHonoApp(options: HonoAppOptions = {}): Hono<AppBindings> {
       body: JSON.stringify({
         repoId,
         branch,
+        policyVersion: actor.policyVersion,
         expectedHead: input.expectedHead,
         commit: input.commitId,
         parentCommit: input.parentCommitId,
@@ -494,7 +500,7 @@ async function requireSyncAuthorization(
     const actor = await authorizeDevice(context.env.WENVY_DB.connectionString, token, input);
     if (actor === null) throw jsonHttpException(401, "unauthorized", "device login required");
     if (!actor) throw jsonHttpException(403, "forbidden", "device access denied");
-    return { actorType: "user", actorUserId: actor.userId, organizationId: actor.organizationId, deviceId: actor.deviceId };
+    return { actorType: "user", actorUserId: actor.userId, organizationId: actor.organizationId, deviceId: actor.deviceId, policyVersion: actor.policyVersion };
   }
   const repository = options.serviceAccountTokenRepository ?? createServiceAccountTokenRepository(context.env);
   const record = await repository.findByTokenHash({
@@ -512,14 +518,19 @@ async function requireSyncAuthorization(
     operation: input.operation,
     now
   });
-  if (!decision.allowed) {
-    await auditDeniedServiceAccountAction(context, record, {
+  const branchAccess = tokenPolicyAccess(record, input.branch, input.operation);
+  if (!decision.allowed || !branchAccess.allowed || branchAccess.version > 0) {
+    const allowed = decision.allowed && branchAccess.allowed;
+    await auditServiceAccountAuthorization(context, record, {
       repoId: input.repoId,
       branch: input.branch,
       action: input.action,
-      reason: decision.reason
+      reason: decision.allowed ? branchAccess.reason : decision.reason,
+      allowed,
+      policyVersion: branchAccess.version,
+      policyPattern: branchAccess.pattern
     });
-    throw jsonHttpException(403, "forbidden", decision.reason);
+    if (!allowed) throw jsonHttpException(403, "forbidden", decision.allowed ? branchAccess.reason : decision.reason);
   }
 
   await repository.markLastUsed({
@@ -530,11 +541,18 @@ async function requireSyncAuthorization(
   return {
     actorType: "service-account",
     actorServiceAccountId: record.serviceAccountId,
+    policyVersion: branchAccess.version,
     ...(record.organizationId && { organizationId: record.organizationId })
   };
 }
 
-async function auditDeniedServiceAccountAction(
+function tokenPolicyAccess(record: ServiceAccountTokenRecord, branch: string, operation: "pull" | "push") {
+  const role = record.policy.capabilities === "push-and-pull" ? "editor" : "viewer";
+  return branchPolicyAccess(record.branchPolicy ?? { version: 0, policies: [] }, role, branch,
+    operation === "pull" ? "read" : "write");
+}
+
+async function auditServiceAccountAuthorization(
   context: AppContext,
   actor: ServiceAccountTokenRecord,
   input: {
@@ -542,6 +560,9 @@ async function auditDeniedServiceAccountAction(
     readonly branch: string;
     readonly action: string;
     readonly reason: string;
+    readonly allowed: boolean;
+    readonly policyVersion: number;
+    readonly policyPattern: string | null;
   }
 ): Promise<void> {
   await context.env.AUDIT_QUEUE.send({
@@ -549,13 +570,15 @@ async function auditDeniedServiceAccountAction(
     actorType: "service-account",
     ...(actor.organizationId ? { organizationId: actor.organizationId } : {}),
     actorServiceAccountId: actor.serviceAccountId,
-    result: "denied",
+    result: input.allowed ? "success" : "denied",
     targetType: "repo-branch",
     targetId: `${input.repoId}:${input.branch}`,
     metadata: {
       repoId: input.repoId,
       branch: input.branch,
-      reason: input.reason
+      reason: input.reason,
+      policyVersion: input.policyVersion,
+      policyPattern: input.policyPattern
     },
     occurredAt: new Date().toISOString()
   });
