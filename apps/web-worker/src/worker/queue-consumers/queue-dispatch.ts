@@ -117,18 +117,19 @@ async function persistAuditBatch(
   batch: MessageBatch<unknown>,
   repository: AuditEventRepository
 ): Promise<void> {
-  const records = [];
-  for (const message of batch.messages) {
-    if (!isAuditEventMessage(message.body)) {
-      message.retry({ delaySeconds: 60 });
-      continue;
-    }
-    records.push(auditEventRecordFromMessage(message.body));
-  }
-
-  if (records.length === 0) {
-    return;
-  }
+  const records = batch.messages.map(message => {
+    const deliveryId = batch.queue + ":" + message.id;
+    if (isAuditEventMessage(message.body)) return auditEventRecordFromMessage(message.body, deliveryId);
+    return auditEventRecordFromMessage({
+      action: "queue.audit-rejected",
+      actorType: "system",
+      result: "failed",
+      targetType: "queue-delivery",
+      targetId: deliveryId,
+      occurredAt: message.timestamp.toISOString()
+    }, deliveryId);
+  });
+  if (!records.length) return;
 
   try {
     await repository.appendMany(records);
@@ -137,9 +138,5 @@ async function persistAuditBatch(
     throw error;
   }
 
-  for (const message of batch.messages) {
-    if (isAuditEventMessage(message.body)) {
-      message.ack();
-    }
-  }
+  await acknowledgeBatch(batch);
 }
