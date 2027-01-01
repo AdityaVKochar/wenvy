@@ -234,6 +234,51 @@ describe.skipIf(!url)("management on migrated PostgreSQL", () => {
     expect((await call("viewer", route)).version).toBe(2);
   });
 
+  it("enforces saved branch policies on configured branches and rejects a stale write authorization", async () => {
+    const team = await create("enforced-policy");
+    const repo = await call("owner", "repositories", { ...team, name: "policy-test" });
+    const scope = { ...team, repoId: repo.id };
+    const account = await call("owner", "service-accounts", { organizationId: team.organizationId, name: "CI" });
+    const { credential } = await call("owner", "service-tokens", {
+      organizationId: team.organizationId, accountId: account.id, repoId: repo.id,
+      branches: ["*"], capabilities: "push-and-pull", lifetimeSeconds: 600
+    });
+    const route = "branch-policies?" + new URLSearchParams(scope);
+    const initial = await call("owner", route);
+    await call("owner", "branch-policies", { ...scope, expectedVersion: 0, policies: initial.policies });
+
+    const access = (branch: string) => app.request("https://api.wenvy.dev/v1/repos/" + repo.id + "/branches/" + branch + "/access", {
+      headers: { Authorization: "Bearer " + credential }
+    }, env);
+    expect(await (await access("main")).json()).toEqual({ pull: true, push: true });
+    expect(await (await access("production")).json()).toEqual({ pull: true, push: false });
+    expect(await (await access("unknown")).json()).toEqual({ pull: false, push: false });
+
+    const metadata = new PostgresRepoMetadataRepository(url);
+    const intent = { expectedHead: null, nextCommit: "commit_policy_00001", idempotencyKey: "idem_policy_0000001" };
+    const ref = { repoId: repo.id, branch: "main", policyVersion: 1 };
+    expect((await metadata.createPushIntent(ref, intent)).status).toBe("accepted");
+    const rules = initial.policies[0].rules.map((rule: { role: string }) =>
+      rule.role === "editor" ? { ...rule, canRead: false } : rule);
+    await call("owner", "branch-policies", {
+      ...scope, expectedVersion: 1, policies: [{ ...initial.policies[0], rules, freezeWrites: true }]
+    });
+    await expect(metadata.finalizePush(ref, {
+      ...intent, commit: intent.nextCommit, parentCommit: null, objectKey: "fixture",
+      ciphertextSha256: "a".repeat(64), ciphertextSize: 1, repoKeyVersion: 1, createdAt: new Date().toISOString()
+    })).rejects.toThrow("branch-policy-changed");
+    expect(await (await access("main")).json()).toEqual({ pull: false, push: false });
+    await call("owner", "branches", { ...scope, name: "main" }, 403);
+
+    for (const path of ["pull", "blobs/commit_policy_00001"]) {
+      const response = await app.request("https://api.wenvy.dev/v1/repos/" + repo.id + "/branches/main/" + path, {
+        method: path === "pull" ? "POST" : "GET", headers: { Authorization: "Bearer " + credential },
+        ...(path === "pull" && { body: "{}" })
+      }, env);
+      expect(response.status).toBe(403);
+    }
+  });
+
   it("prunes old inactive sessions without removing active or recently inactive sessions", async () => {
     const sessions = new PostgresSessions(url);
     for (const id of ["old-expired", "old-revoked", "recent-expired", "active"]) {

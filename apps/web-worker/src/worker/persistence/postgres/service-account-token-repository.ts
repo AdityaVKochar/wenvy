@@ -1,3 +1,4 @@
+import { storedBranchPolicy, type StoredBranchPolicy } from "./branch-policy-access.js";
 import { Client } from "pg";
 import type { ServiceAccountTokenPolicy } from "@wenvy/domain";
 import type { WorkerEnv } from "../../worker-env.js";
@@ -8,6 +9,7 @@ export interface ServiceAccountTokenRecord {
   readonly serviceAccountId: string;
   readonly organizationId: string | null;
   readonly policy: ServiceAccountTokenPolicy;
+  readonly branchPolicy?: StoredBranchPolicy;
 }
 
 export interface ServiceAccountTokenRepository {
@@ -24,6 +26,8 @@ export interface ServiceAccountTokenRepository {
 interface ServiceAccountTokenRow {
   readonly token_id: string;
   readonly scope_id: string;
+  readonly policy_version?: number | null;
+  readonly branch_policies?: unknown;
   readonly service_account_id: string;
   readonly organization_id: string | null;
   readonly service_account_status: "active" | "suspended" | "revoked";
@@ -71,12 +75,17 @@ export class PostgresServiceAccountTokenRepository implements ServiceAccountToke
            sat.revoked_at AS token_revoked_at,
            sat.expires_at,
            sat.allowed_branches,
+           policy.version AS policy_version, policy.policies AS branch_policies,
            CASE WHEN r.archived_at IS NULL THEN sat.capabilities ELSE 'pull_only' END AS capabilities
          FROM service_account_tokens sat
          JOIN service_accounts sa ON sa.id = sat.service_account_id
          JOIN repos r ON r.id = sat.scope_id AND r.organization_id::text = sa.organization_id
          JOIN organizations o ON o.id = r.organization_id AND o.deleted_at IS NULL
          JOIN teams t ON t.id = r.team_id AND t.deleted_at IS NULL
+         LEFT JOIN LATERAL (
+           SELECT version, policies FROM repository_branch_policy_versions
+           WHERE repository_id=r.id ORDER BY version DESC LIMIT 1
+         ) policy ON true
          WHERE sat.token_hash = $1
            AND sat.scope_type = 'repo'
            AND ($2::text IS NULL OR sat.scope_id = $2)
@@ -93,6 +102,7 @@ export class PostgresServiceAccountTokenRepository implements ServiceAccountToke
         repoId: row.scope_id,
         serviceAccountId: row.service_account_id,
         organizationId: row.organization_id,
+        branchPolicy: storedBranchPolicy(row.policy_version, row.branch_policies),
         policy: {
           status: tokenStatus(row),
           ...(row.expires_at ? { expiresAt: toIsoString(row.expires_at) } : {}),

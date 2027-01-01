@@ -108,7 +108,7 @@ Do not infer ownership from names or bearer tokens. Split accounts spanning mult
 organizations and reissue their credentials separately. Check branch heads and a read
 with an authorized token before resuming writes.
 
-## Repository branch policy drafts
+## Repository branch policies
 
 `GET /v1/manage/branch-policies` returns the current policy set for a repository.
 Pass `organizationId`, `teamId`, and `repoId` as query parameters. A repository
@@ -121,5 +121,9 @@ scope, `expectedVersion` from the last read, and the full `policies` array.
 See `/openapi.json` for the rule fields. A stale version returns HTTP 409.
 Each successful edit stores a new version and writes an audit event.
 
-Saved policies are available for review. Sync authorization will use them
-after the policy enforcement change lands.
+Save a policy set to activate enforcement. Repositories on version 0 retain
+their existing access rules. Once a set is saved, requests without a matching
+rule are denied. Service credentials keep their repository and branch scope
+limits and are evaluated as viewer or editor according to their capabilities.
+Rules that require approval block direct writes until the approval workflow
+is available. Policy changes between authorization and commit return HTTP 409.

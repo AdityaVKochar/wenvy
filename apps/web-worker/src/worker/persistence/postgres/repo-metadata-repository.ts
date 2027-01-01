@@ -1,3 +1,4 @@
+import { branchPolicyAccess, loadBranchPolicy } from "./branch-policy-access.js";
 import { branchName } from "@wenvy/contracts";
 import { AccessError, lockOrganization, requireRole, type Actor } from "./access.js";
 import { Client } from "pg";
@@ -22,6 +23,7 @@ import type { WorkerEnv } from "../../worker-env.js";
 export interface BranchRef {
   readonly repoId: string;
   readonly branch: string;
+  readonly policyVersion?: number;
 }
 
 export interface RepoMetadataRepository {
@@ -143,6 +145,12 @@ async function loadBranchState(
   if (!repo.rows.length) throw new AccessError(403, "unassigned-repository");
   if (options.createIfMissing) {
     if (repo.rows[0]!.archived_at) throw new AccessError(409, "repository-archived");
+    if (ref.policyVersion !== undefined) {
+      const current = await client.query<{ version: number }>(
+        "SELECT version FROM repository_branch_policy_versions WHERE repository_id=$1 ORDER BY version DESC LIMIT 1",
+        [ref.repoId]);
+      if ((current.rows[0]?.version ?? 0) !== ref.policyVersion) throw new AccessError(409, "branch-policy-changed");
+    }
     branchName.parse(ref.branch);
     await ensureBranch(client, ref);
   }
@@ -331,12 +339,13 @@ export async function provisionRepository(actor: Actor, scope: TeamScope, id: st
 
 export async function requireRepository(actor: Actor, scope: RepositoryScope, write: boolean) {
   if (write) await lockOrganization(actor.db, scope.organizationId);
-  await requireRole(actor, scope, write ? "admin" : "viewer");
+  const role = await requireRole(actor, scope, write ? "admin" : "viewer");
   const result = await actor.db.query(
     "SELECT archived_at FROM repos WHERE organization_id=$1 AND team_id=$2 AND id=$3" +
       (write ? " FOR UPDATE" : ""), [scope.organizationId, scope.teamId, scope.repoId]);
   if (!result.rowCount) throw new AccessError(403, "forbidden");
   if (write && result.rows[0].archived_at) throw new AccessError(409, "repository-archived");
+  return role;
 }
 
 export async function updateRepository(actor: Actor, scope: RepositoryScope, change: { name: string } | "archive") {
@@ -349,14 +358,17 @@ export async function updateRepository(actor: Actor, scope: RepositoryScope, cha
 }
 
 export async function listBranches(actor: Actor, scope: RepositoryScope) {
-  await requireRepository(actor, scope, false);
-  const result = await actor.db.query(
+  const role = await requireRepository(actor, scope, false);
+  const policy = await loadBranchPolicy(actor.db, scope.repoId);
+  const result = await actor.db.query<{ name: string; headCommit: string | null }>(
     'SELECT name, head_commit_id AS "headCommit" FROM branches WHERE repo_id=$1 ORDER BY name', [scope.repoId]);
-  return { branches: result.rows };
+  return { branches: result.rows.filter(row => branchPolicyAccess(policy, role, row.name, "read").allowed) };
 }
 
 export async function provisionBranch(actor: Actor, scope: RepositoryScope, name: string) {
-  await requireRepository(actor, scope, true);
+  const role = await requireRepository(actor, scope, true);
+  const access = branchPolicyAccess(await loadBranchPolicy(actor.db, scope.repoId), role, name, "write");
+  if (!access.allowed) throw new AccessError(403, access.reason);
   await actor.db.query(
     "INSERT INTO branches(repo_id,name,head_commit_id,created_at,updated_at) VALUES ($1,$2,NULL,now(),now())",
     [scope.repoId, name]);

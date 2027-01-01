@@ -9,6 +9,7 @@ import type { WorkerEnv } from "../worker-env.js";
 interface BranchScopedInput {
   readonly repoId: string;
   readonly branch: string;
+  readonly policyVersion?: number;
 }
 
 interface WriteIntentInput extends BranchScopedInput {
@@ -94,6 +95,7 @@ export class RepoBranchCoordinator implements DurableObject {
 function branchRef(input: BranchScopedInput): BranchRef {
   return {
     repoId: input.repoId,
-    branch: input.branch
+    branch: input.branch,
+    ...(input.policyVersion !== undefined && { policyVersion: input.policyVersion })
   };
 }

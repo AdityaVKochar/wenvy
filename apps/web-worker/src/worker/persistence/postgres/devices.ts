@@ -1,3 +1,4 @@
+import { branchPolicyAccess, loadBranchPolicy } from "./branch-policy-access.js";
 import type { Client } from "pg";
 import {
   canRead, canWrite, deviceMessage, parseDeviceKey, sha256Hex, verifyDeviceSignature, type DataRole
@@ -107,14 +108,16 @@ async function repositoryAccess(db: Client, userId: string, repoId: string) {
        WHERE r.id=$1`, [repoId, userId])).rows[0];
 }
 
-export function inspectDeviceAccess(connection: string, token: string, repoId: string) {
+export function inspectDeviceAccess(connection: string, token: string, repoId: string, branch: string) {
   return transaction(connection, async db => {
     const device = await currentDevice(db, await sha256Hex(token));
     if (!device) return null;
     const access = await repositoryAccess(db, device.userId, repoId);
+    if (!access) return { pull: false, push: false };
+    const policy = await loadBranchPolicy(db, repoId);
     return {
-      pull: !!access && canRead(access.role),
-      push: !!access && !access.archived_at && canWrite(access.role)
+      pull: canRead(access.role) && branchPolicyAccess(policy, access.role, branch, "read").allowed,
+      push: !access.archived_at && canWrite(access.role) && branchPolicyAccess(policy, access.role, branch, "write").allowed
     };
   });
 }
@@ -126,15 +129,20 @@ export async function authorizeDevice(connection: string, token: string, input: 
     const device = await currentDevice(db, await sha256Hex(token));
     if (!device) return null;
     const access = await repositoryAccess(db, device.userId, input.repoId);
-    const allowed = access && (input.operation === "pull" ? canRead(access.role) :
+    const policy = await loadBranchPolicy(db, input.repoId);
+    const branchAccess = branchPolicyAccess(policy, access?.role ?? "none", input.branch, input.operation === "pull" ? "read" : "write");
+    const allowed = branchAccess.allowed && access && (input.operation === "pull" ? canRead(access.role) :
       !access.archived_at && canWrite(access.role));
     await audit({ db, userId: device.userId }, input.action + ".authorize", {
       type: "repo-branch", id: input.repoId + ":" + input.branch,
       ...(access && { organizationId: access.organization_id }),
-      metadata: { deviceId: device.deviceId, fingerprint: device.fingerprint }
+      metadata: {
+        deviceId: device.deviceId, fingerprint: device.fingerprint,
+        policyVersion: branchAccess.version, policyPattern: branchAccess.pattern, policyReason: branchAccess.reason
+      }
     }, allowed ? "success" : "denied");
     if (!allowed) return false;
-    return { ...device, organizationId: access.organization_id };
+    return { ...device, organizationId: access.organization_id, policyVersion: policy.version };
   });
 }
 
