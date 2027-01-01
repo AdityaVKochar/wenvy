@@ -27,7 +27,7 @@ describe("queue dispatch regression", () => {
       result: "success",
       targetType: "repo-branch",
       targetId: "repo_01JY7X0WENVYAAA:main",
-      metadata: { commit: "commit_01JY7X0WENVYAAA" },
+      metadata: { commit: "commit_01JY7X0WENVYAAA", password: "redact-fixture" },
       occurredAt: "2026-06-13T12:00:00.000Z"
     });
 
@@ -50,19 +50,22 @@ describe("queue dispatch regression", () => {
     expect(message.retry).not.toHaveBeenCalled();
   });
 
-  it("retries invalid audit messages without silently acknowledging them", async () => {
+  it("records a rejection without retaining a malformed audit payload", async () => {
     const repository: AuditEventRepository = {
       appendMany: vi.fn(async () => undefined)
     };
-    const message = fakeMessage({ action: "missing-fields" });
+    const message = fakeMessage({ action: "missing-fields", credential: "fixture-secret" });
 
     await dispatchQueue(fakeBatch("wenvy-audit-dev", [message]), fakeEnv(), fakeExecutionContext(), {
       auditEventRepository: repository
     });
 
-    expect(repository.appendMany).not.toHaveBeenCalled();
-    expect(message.ack).not.toHaveBeenCalled();
-    expect(message.retry).toHaveBeenCalledWith({ delaySeconds: 60 });
+    expect(repository.appendMany).toHaveBeenCalledWith([expect.objectContaining({
+      action: "queue.audit-rejected", result: "failed", metadata: {}, queueDeliveryId: "wenvy-audit-dev:" + message.id
+    })]);
+    expect(JSON.stringify(vi.mocked(repository.appendMany).mock.calls)).not.toContain("fixture-secret");
+    expect(message.ack).toHaveBeenCalledOnce();
+    expect(message.retry).not.toHaveBeenCalled();
   });
 
   it("retries the whole audit batch when persistence fails", async () => {

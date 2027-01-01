@@ -1,3 +1,4 @@
+import { z } from "zod";
 import { Client } from "pg";
 import type { AuditEventMessage, WorkerEnv } from "../../worker-env.js";
 
@@ -5,6 +6,7 @@ export type StoredAuditActorType = "user" | "service_account" | "github_app" | "
 
 export interface AuditEventRecord {
   readonly id: string;
+  readonly queueDeliveryId: string;
   readonly organizationId: string | null;
   readonly actorUserId: string | null;
   readonly actorServiceAccountId: string | null;
@@ -52,9 +54,10 @@ export function createAuditEventRepository(env: WorkerEnv): AuditEventRepository
   return new PostgresAuditEventRepository(env.WENVY_DB.connectionString);
 }
 
-export function auditEventRecordFromMessage(message: AuditEventMessage): AuditEventRecord {
+export function auditEventRecordFromMessage(message: AuditEventMessage, queueDeliveryId: string): AuditEventRecord {
   return {
     id: crypto.randomUUID(),
+    queueDeliveryId,
     organizationId: message.organizationId ?? null,
     actorUserId: message.actorUserId ?? null,
     actorServiceAccountId: message.actorServiceAccountId ?? null,
@@ -65,24 +68,53 @@ export function auditEventRecordFromMessage(message: AuditEventMessage): AuditEv
     result: message.result,
     ipAddress: message.ipAddress ?? null,
     userAgent: message.userAgent ?? null,
-    metadata: message.metadata ?? {},
+    metadata: safeAuditMetadata(message.metadata),
     createdAt: message.occurredAt
   };
 }
 
+const identifier = z.string().min(1).max(300).regex(/^[A-Za-z0-9_.:/*-]+$/u);
+const uuid = z.string().regex(/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/iu);
+const auditMessageSchema = z.object({
+  action: identifier,
+  actorType: z.enum(["user", "service-account", "github-app", "system"]),
+  result: z.enum(["success", "denied", "failed"]),
+  targetType: identifier,
+  targetId: identifier,
+  occurredAt: z.string().datetime({ offset: true }),
+  organizationId: uuid.optional(),
+  actorUserId: uuid.optional(),
+  actorServiceAccountId: identifier.optional(),
+  ipAddress: z.union([z.ipv4(), z.ipv6()]).optional(),
+  userAgent: z.string().max(512).optional(),
+  metadata: z.record(z.string(), z.unknown()).optional()
+}).refine(message => (message.actorType !== "user" || !!message.actorUserId) &&
+  (message.actorType !== "service-account" || !!message.actorServiceAccountId));
+
 export function isAuditEventMessage(value: unknown): value is AuditEventMessage {
-  if (!value || typeof value !== "object") {
-    return false;
+  return auditMessageSchema.safeParse(value).success;
+}
+
+const metadataSchema = z.object({
+  repoId: identifier.optional(),
+  branch: identifier.optional(),
+  commit: identifier.optional(),
+  headCommit: identifier.nullable().optional(),
+  deviceId: uuid.optional(),
+  reason: identifier.optional(),
+  policyReason: identifier.optional(),
+  policyPattern: identifier.nullable().optional(),
+  policyVersion: z.number().int().nonnegative().optional(),
+  repoKeyVersion: z.number().int().positive().optional()
+}).partial();
+
+function safeAuditMetadata(metadata: AuditEventMessage["metadata"]) {
+  const clean: Record<string, unknown> = {};
+  for (const [key, schema] of Object.entries(metadataSchema.shape)) {
+    const parsed = schema.safeParse(metadata?.[key]);
+    if (parsed.success && parsed.data !== undefined) clean[key] = parsed.data;
   }
-  const candidate = value as Partial<AuditEventMessage>;
-  return (
-    typeof candidate.action === "string" &&
-    isAuditResult(candidate.result) &&
-    isActorType(candidate.actorType) &&
-    typeof candidate.targetType === "string" &&
-    typeof candidate.targetId === "string" &&
-    typeof candidate.occurredAt === "string"
-  );
+  return clean;
 }
 
 export function normalizeActorType(actorType: AuditEventMessage["actorType"]): StoredAuditActorType {
@@ -111,11 +143,12 @@ INSERT INTO audit_events (
   ip_address,
   user_agent,
   metadata,
-  created_at
+  created_at,
+  queue_delivery_id
 ) VALUES (
-  $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12::jsonb, $13
+  $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12::jsonb, $13, $14
 )
-ON CONFLICT (id) DO NOTHING
+ON CONFLICT (queue_delivery_id) DO NOTHING
 `;
 
 function auditEventValues(event: AuditEventRecord): unknown[] {
@@ -132,14 +165,7 @@ function auditEventValues(event: AuditEventRecord): unknown[] {
     event.ipAddress,
     event.userAgent,
     JSON.stringify(event.metadata),
-    event.createdAt
+    event.createdAt,
+    event.queueDeliveryId
   ];
-}
-
-function isAuditResult(value: unknown): value is AuditEventMessage["result"] {
-  return value === "success" || value === "denied" || value === "failed";
-}
-
-function isActorType(value: unknown): value is AuditEventMessage["actorType"] {
-  return value === "user" || value === "service-account" || value === "github-app" || value === "system";
 }

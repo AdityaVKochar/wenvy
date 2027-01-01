@@ -1,6 +1,6 @@
 import { execFileSync } from "node:child_process";
 import { mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
-import { beforeAll, describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it, vi } from "vitest";
 import { sha256Hex } from "@wenvy/domain";
 import { dispatchInvitationMail } from "../../apps/web-worker/src/worker/persistence/postgres/invitation-mail.js";
 import { createHonoApp } from "../../apps/web-worker/src/worker/hono-app.js";
@@ -8,6 +8,9 @@ import { PostgresSessions } from "../../apps/web-worker/src/worker/persistence/p
 import { PostgresRepoMetadataRepository } from "../../apps/web-worker/src/worker/persistence/postgres/repo-metadata-repository.js";
 import { PostgresServiceAccountTokenRepository } from "../../apps/web-worker/src/worker/persistence/postgres/service-account-token-repository.js";
 import type { WorkerEnv } from "../../apps/web-worker/src/worker/worker-env.js";
+
+import { dispatchQueue } from "../../apps/web-worker/src/worker/queue-consumers/queue-dispatch.js";
+import { PostgresAuditEventRepository } from "../../apps/web-worker/src/worker/persistence/postgres/audit-event-repository.js";
 
 const url = process.env.WENVY_TEST_CLUSTER!;
 if (url && !/^postgresql:\/\/wenvy@localhost\/postgres\?host=\/tmp\/wenvy-pg\.[A-Za-z0-9]+$/u.test(url)) {
@@ -489,4 +492,34 @@ describe.skipIf(!url)("management on migrated PostgreSQL", () => {
     expect((await call("owner", list)).branches).toEqual([{ name: "main", headCommit: before.headCommit }]);
     expect(await metadata.pullBranch(ref, {})).toEqual(before);
   });
+  it("stores each audit delivery once and acknowledges only after persistence", async () => {
+    const repository = new PostgresAuditEventRepository(url);
+    const msg = {
+      id: "audit-delivery-001", timestamp: new Date(), ack: vi.fn(),
+      body: {
+        action: "audit.fixture", actorType: "system", result: "success",
+        targetType: "repository", targetId: "delivery-fixture",
+        occurredAt: new Date().toISOString(), metadata: { password: "fixture-redaction" }
+      }
+    };
+    const retryAll = vi.fn();
+    const batch = (message = msg) => ({
+      queue: "wenvy-audit-dev", messages: [message], retryAll
+    }) as unknown as MessageBatch<unknown>;
+    const ctx = {} as ExecutionContext;
+    await expect(dispatchQueue(batch(), env, ctx, {
+      auditEventRepository: { appendMany: async () => { throw new Error("fixture database failure"); } }
+    })).rejects.toThrow("fixture database failure");
+    expect(retryAll).toHaveBeenCalled();
+    expect(msg.ack).not.toHaveBeenCalled();
+
+    await dispatchQueue(batch(), env, ctx, { auditEventRepository: repository });
+    await dispatchQueue(batch(), env, ctx, { auditEventRepository: repository });
+    await dispatchQueue(batch({ ...msg, id: "audit-delivery-002" }), env, ctx, { auditEventRepository: repository });
+    expect(msg.ack).toHaveBeenCalledTimes(3);
+    expect(sql("-c", "SELECT count(*) FROM audit_events WHERE target_id='delivery-fixture'")).toBe("2");
+    expect(sql("-c", "SELECT metadata FROM audit_events WHERE target_id='delivery-fixture'"))
+      .not.toContain("fixture-redaction");
+  });
+
 });
