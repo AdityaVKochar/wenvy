@@ -155,7 +155,7 @@ export function createHonoApp(options: HonoAppOptions = {}): Hono<AppBindings> {
       operation: "push",
       action: "branch.push.intent"
     });
-    const input = pushIntentRequestSchema.parse(await context.req.json());
+    const input = pushIntentRequestSchema.parse(await context.req.json().catch(() => null));
     const id = context.env.REPO_BRANCH_COORDINATOR.idFromName(`${repoId}:${branch}`);
     const stub = context.env.REPO_BRANCH_COORDINATOR.get(id);
 
@@ -179,7 +179,7 @@ export function createHonoApp(options: HonoAppOptions = {}): Hono<AppBindings> {
       operation: "push",
       action: "branch.push.commit"
     });
-    const input = pushCommitRequestSchema.parse(await context.req.json());
+    const input = pushCommitRequestSchema.parse(await context.req.json().catch(() => null));
     await verifyUploadedSnapshotBlob(context, {
       repoId,
       branch,
@@ -246,7 +246,7 @@ export function createHonoApp(options: HonoAppOptions = {}): Hono<AppBindings> {
       operation: "pull",
       action: "branch.pull"
     });
-    const input = pullRequestSchema.parse(await context.req.json());
+    const input = pullRequestSchema.parse(await context.req.json().catch(() => null));
     const id = context.env.REPO_BRANCH_COORDINATOR.idFromName(`${repoId}:${branch}`);
     const stub = context.env.REPO_BRANCH_COORDINATOR.get(id);
 
@@ -355,13 +355,13 @@ export function createHonoApp(options: HonoAppOptions = {}): Hono<AppBindings> {
     });
     const ciphertextSha256 = context.req.header("x-ciphertext-sha256");
     if (!ciphertextSha256) {
-      throw new HTTPException(400, { message: "x-ciphertext-sha256 is required" });
+      throw jsonHttpException(400, "invalid-request", "x-ciphertext-sha256 is required");
     }
 
     const body = await context.req.arrayBuffer();
     const actualSha256 = await sha256BytesHex(body);
     if (actualSha256 !== ciphertextSha256) {
-      throw new HTTPException(400, { message: "ciphertext SHA-256 mismatch" });
+      throw jsonHttpException(400, "invalid-request", "ciphertext SHA-256 mismatch");
     }
 
     const objectKey = createSnapshotObjectKey({ commitId, ciphertextSha256 });
