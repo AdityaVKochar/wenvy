@@ -1,6 +1,12 @@
 import { createHash } from "node:crypto";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { pathToFileURL } from "node:url";
+import { createClient as generateClient, type UserConfig } from "@hey-api/openapi-ts";
 import { describe, expect, it, vi } from "vitest";
 import { createSnapshotObjectKey } from "@wenvy/domain";
+import type { OpenApiDocument } from "@wenvy/contracts";
 import { createHonoApp } from "../../apps/web-worker/src/worker/hono-app.js";
 import type {
   ServiceAccountTokenRecord,
@@ -27,6 +33,131 @@ describe("Hono route regression", () => {
     expect(response.status).toBe(200);
     expect(body.openapi).toBe("3.1.0");
   });
+
+  it("runs a client generated from the served contract against the Worker", async () => {
+    const branch = "release/staging";
+    const path = { repoId, branch };
+    const bytes = new Uint8Array([0, 255, 4, 8]);
+    const digest = createHash("sha256").update(bytes).digest("hex");
+    const objectKey = createSnapshotObjectKey({ commitId, ciphertextSha256: digest });
+    const snapshot = { commit: commitId, parentCommit: null, objectKey, ciphertextSha256: digest,
+      ciphertextSize: bytes.length, repoKeyVersion: 1, createdAt: "2026-06-13T12:00:00.000Z" };
+    let head: string | null = null;
+    const env = fakeEnv({
+      blobBytes: bytes,
+      blobHead: { size: bytes.length, customMetadata: {
+        commitId, repoId, branch, ciphertextSha256: digest, ciphertextSize: String(bytes.length)
+      } },
+      repoBranchFetch: async request => {
+        const body = await request.json() as { repoId: string; branch: string; expectedHead?: string | null };
+        expect(body).toMatchObject(path);
+        switch (new URL(request.url).pathname) {
+          case "/write-intent":
+            return body.expectedHead === head
+              ? Response.json({ status: "accepted", headCommit: head, commit: commitId })
+              : Response.json({ status: "conflict", headCommit: head }, { status: 409 });
+          case "/finalize-push":
+            head = commitId;
+            return Response.json({ status: "committed", headCommit: head, commit: commitId, snapshot });
+          case "/pull":
+            return Response.json({ status: "snapshot", headCommit: head, snapshot });
+          default:
+            throw new Error("Unexpected coordinator request");
+        }
+      }
+    });
+    const app = createHonoApp({
+      serviceAccountTokenRepository: fakeServiceAccountTokenRepository({ allowedBranches: [branch] })
+    });
+    const ctx = fakeExecutionContext();
+    const specResponse = await app.fetch(new Request("https://wenvy.test/openapi.json"), env, ctx);
+    expect(specResponse.ok).toBe(true);
+    const document = await specResponse.json() as OpenApiDocument;
+    const upload = document.paths["/v1/blobs/{commitId}"]?.put;
+    expect(upload?.parameters).toEqual(expect.arrayContaining(
+      ["x-wenvy-repo-id", "x-wenvy-branch", "x-ciphertext-sha256"].map(name =>
+        expect.objectContaining({ name, in: "header", required: true }))
+    ));
+    const download = document.paths["/v1/repos/{repoId}/branches/{branch}/blobs/{commitId}"]?.get;
+    expect(download?.responses["200"]).toMatchObject({
+      headers: Object.fromEntries(
+        ["x-wenvy-commit-id", "x-ciphertext-sha256", "x-ciphertext-size", "x-repo-key-version"]
+          .map(name => [name, { required: true }])
+      )
+    });
+    const directory = await mkdtemp(join(tmpdir(), "wenvy-openapi-"));
+    try {
+      await generateClient({
+        input: { path: document as Extract<UserConfig["input"], object> },
+        output: { path: directory, module: { extension: ".ts" } },
+        plugins: ["@hey-api/typescript", "@hey-api/sdk", "@hey-api/client-fetch"],
+        logs: { level: "silent" }
+      });
+      const sdk = await import(pathToFileURL(join(directory, "sdk.gen.ts")).href);
+      const { createClient } = await import(pathToFileURL(join(directory, "client/index.ts")).href);
+      const client = createClient({
+        baseUrl: "https://wenvy.test",
+        auth: () => bearerToken,
+        fetch: (request: Request) => app.fetch(request, env, ctx)
+      });
+      const intent = { expectedHead: null, nextCommit: commitId, idempotencyKey: "idem_01JY7X0WENVYAAA" };
+
+      expect((await sdk.getHealth({ client })).data).toMatchObject({ ok: true });
+      const accepted = await sdk.createPushIntent({ client, path, body: intent });
+      expect(accepted.response.status).toBe(200);
+      expect(accepted.data).toMatchObject({ status: "accepted", headCommit: null });
+      expect(accepted.request.url).toContain("release%2Fstaging");
+
+      const meta = { "x-wenvy-repo-id": repoId, "x-wenvy-branch": branch, "x-ciphertext-sha256": digest };
+      const uploaded = await sdk.uploadSnapshotBlob({ client, path: { commitId }, headers: meta, body: new Blob([bytes]) });
+      expect(uploaded.response.status).toBe(200);
+      expect(uploaded.data).toEqual({ objectKey, ciphertextSha256: digest });
+      expect(uploaded.request.headers.get("content-type")).toContain("application/octet-stream");
+      expect(env.WENVY_BLOBS.put).toHaveBeenCalledWith(objectKey, bytes.buffer, expect.anything());
+
+      const committed = await sdk.commitBranchPush({ client, path, body: {
+        expectedHead: null, commitId, parentCommitId: null, idempotencyKey: intent.idempotencyKey,
+        objectKey, ciphertextSha256: digest, ciphertextSize: bytes.length, repoKeyVersion: 1
+      } });
+      expect(committed.response.status).toBe(200);
+      expect(committed.data).toMatchObject({ status: "committed", headCommit: commitId });
+      const pulled = await sdk.pullBranchSnapshot({ client, path, body: { knownHead: null } });
+      expect(pulled.response.status).toBe(200);
+      expect(pulled.data).toEqual({ status: "snapshot", headCommit: commitId, snapshot });
+
+      const downloaded = await sdk.downloadBranchSnapshotBlob({ client, path: { ...path, commitId }, parseAs: "arrayBuffer" });
+      expect(downloaded.response.status).toBe(200);
+      expect(downloaded.response.headers.get("content-type")).toBe("application/octet-stream");
+      expect(Object.fromEntries(downloaded.response.headers)).toMatchObject({
+        "x-wenvy-commit-id": commitId, "x-ciphertext-sha256": digest,
+        "x-ciphertext-size": String(bytes.length), "x-repo-key-version": "1"
+      });
+      expect(new Uint8Array(downloaded.data)).toEqual(bytes);
+
+      const conflicting = await sdk.createPushIntent({ client, path, body: intent });
+      expect(conflicting.response.status).toBe(409);
+      expect(conflicting.error).toEqual({ status: "conflict", headCommit: commitId });
+      const unauthenticated = await sdk.pullBranchSnapshot({ client, auth: () => undefined, path, body: {} });
+      expect(unauthenticated.response.status).toBe(401);
+      expect(unauthenticated.error).toMatchObject({ error: expect.any(String) });
+      const denied = await sdk.pullBranchSnapshot({ client, path: { repoId, branch: "release/denied" }, body: {} });
+      expect(denied.response.status).toBe(403);
+      expect(denied.error).toMatchObject({ error: expect.any(String) });
+      const invalid = await sdk.createPushIntent({ client, path, body: {} });
+      expect(invalid.response.status).toBe(400);
+      expect(invalid.error).toMatchObject({ error: "invalid-request" });
+      const missingHeader = await sdk.uploadSnapshotBlob({
+        client, path: { commitId }, headers: { ...meta, "x-ciphertext-sha256": undefined }, body: new Blob([bytes])
+      });
+      expect(missingHeader.response.status).toBe(400);
+      expect(missingHeader.error).toMatchObject({ error: "invalid-request" });
+      const mismatch = await sdk.uploadSnapshotBlob({ client, path: { commitId }, headers: meta, body: new Blob(["wrong"]) });
+      expect(mismatch.response.status).toBe(400);
+      expect(mismatch.error).toMatchObject({ error: "invalid-request" });
+    } finally {
+      await rm(directory, { recursive: true, force: true });
+    }
+  }, 20000);
 
   it("allows the dashboard origin to read API health from the browser", async () => {
     const response = await createHonoApp().fetch(

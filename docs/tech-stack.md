@@ -48,6 +48,15 @@ Why:
 - API framework: Hono on Workers
 - API specification: OpenAPI 3.1 as the source of truth
 - Client SDK generation: `openapi-generator`, `oapi-codegen`, or a typed TypeScript client generated from the OpenAPI schema
+
+The Worker publishes the current contract at `/openapi.json`. The `/v1` sync
+routes support compatible additive changes such as new optional fields. When
+a change needs incompatible request or response semantics, introduce a new
+major path version and keep the previous version available during migration.
+Document deprecated operations in the published contract and release notes
+with their replacement and removal timeline. The regression suite generates a
+client from the served contract and exercises it against the Worker routes.
+
 - Optional SSR alternative: Next.js on Workers via OpenNext, only if the dashboard needs Next-specific SSR/App Router features
 
 Why:

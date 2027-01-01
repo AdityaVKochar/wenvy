@@ -41,6 +41,21 @@ const jsonResponse = (schemaRef: string) => ({
   ...jsonContent(schemaRef)
 });
 
+const requiredJson = (schemaRef: string) => ({ required: true, ...jsonContent(schemaRef) });
+
+const branchPathParameters = [
+  { name: "repoId", in: "path", required: true, schema: z.toJSONSchema(management.repositoryScope.shape.repoId) },
+  { name: "branch", in: "path", required: true, schema: z.toJSONSchema(management.branchName) }
+];
+
+const commitIdParameter = {
+  name: "commitId", in: "path", required: true, schema: { $ref: "#/components/schemas/OpaqueId" }
+};
+
+const binaryContent = {
+  "application/octet-stream": { schema: { type: "string", format: "binary" } }
+};
+
 const errorResponses = {
   "400": jsonResponse("ErrorResponse"),
   "401": jsonResponse("ErrorResponse"),
@@ -512,10 +527,12 @@ export const openApiDocument = {
         operationId: "createPushIntent",
         summary: "Serialize and validate a branch push intent",
         security: [{ bearerAuth: [] }],
-        requestBody: jsonContent("PushIntentRequest"),
+        parameters: branchPathParameters,
+        requestBody: requiredJson("PushIntentRequest"),
         responses: {
+          ...errorResponses,
           "200": jsonResponse("PushIntentResponse"),
-          ...errorResponses
+          "409": jsonResponse("PushIntentResponse")
         }
       }
     },
@@ -524,10 +541,18 @@ export const openApiDocument = {
         operationId: "commitBranchPush",
         summary: "Finalize an encrypted snapshot push after blob upload",
         security: [{ bearerAuth: [] }],
-        requestBody: jsonContent("PushCommitRequest"),
+        parameters: branchPathParameters,
+        requestBody: requiredJson("PushCommitRequest"),
         responses: {
+          ...errorResponses,
           "200": jsonResponse("PushCommitResponse"),
-          ...errorResponses
+          "409": {
+            description: "Push conflicts with branch state or uploaded blob metadata",
+            content: { "application/json": { schema: { oneOf: [
+              { $ref: "#/components/schemas/PushCommitResponse" },
+              { $ref: "#/components/schemas/ErrorResponse" }
+            ] } } }
+          }
         }
       }
     },
@@ -536,10 +561,7 @@ export const openApiDocument = {
         operationId: "inspectRepositoryAccess",
         summary: "Check current credential access to a repository and branch",
         security: [{ bearerAuth: [] }],
-        parameters: [
-          { name: "repoId", in: "path", required: true, schema: z.toJSONSchema(management.repositoryScope.shape.repoId) },
-          { name: "branch", in: "path", required: true, schema: { type: "string" } }
-        ],
+        parameters: branchPathParameters,
         responses: { "200": jsonResponse("RepositoryAccessResponse"), ...errorResponses }
       }
     },
@@ -548,10 +570,12 @@ export const openApiDocument = {
         operationId: "pullBranchSnapshot",
         summary: "Read the latest encrypted snapshot metadata for a branch",
         security: [{ bearerAuth: [] }],
-        requestBody: jsonContent("PullRequest"),
+        parameters: branchPathParameters,
+        requestBody: requiredJson("PullRequest"),
         responses: {
+          ...errorResponses,
           "200": jsonResponse("PullResponse"),
-          ...errorResponses
+          "409": jsonResponse("PullResponse")
         }
       }
     },
@@ -560,53 +584,20 @@ export const openApiDocument = {
         operationId: "downloadBranchSnapshotBlob",
         summary: "Download current encrypted snapshot bytes for a branch commit",
         security: [{ bearerAuth: [] }],
-        parameters: [
-          {
-            name: "repoId",
-            in: "path",
-            required: true,
-            schema: { $ref: "#/components/schemas/OpaqueId" }
-          },
-          {
-            name: "branch",
-            in: "path",
-            required: true,
-            schema: { type: "string", minLength: 1 }
-          },
-          {
-            name: "commitId",
-            in: "path",
-            required: true,
-            schema: { $ref: "#/components/schemas/OpaqueId" }
-          }
-        ],
+        parameters: [...branchPathParameters, commitIdParameter],
         responses: {
+          ...errorResponses,
+          "404": jsonResponse("ErrorResponse"),
           "200": {
             description: "Encrypted snapshot bytes",
             headers: {
-              "x-wenvy-commit-id": {
-                schema: { $ref: "#/components/schemas/OpaqueId" }
-              },
-              "x-ciphertext-sha256": {
-                schema: { $ref: "#/components/schemas/Sha256Hex" }
-              },
-              "x-ciphertext-size": {
-                schema: { type: "integer", minimum: 0 }
-              },
-              "x-repo-key-version": {
-                schema: { type: "integer", minimum: 1 }
-              }
+              "x-wenvy-commit-id": { required: true, schema: { $ref: "#/components/schemas/OpaqueId" } },
+              "x-ciphertext-sha256": { required: true, schema: { $ref: "#/components/schemas/Sha256Hex" } },
+              "x-ciphertext-size": { required: true, schema: { type: "integer", minimum: 0 } },
+              "x-repo-key-version": { required: true, schema: { type: "integer", minimum: 1 } }
             },
-            content: {
-              "application/octet-stream": {
-                schema: {
-                  type: "string",
-                  format: "binary"
-                }
-              }
-            }
-          },
-          ...errorResponses
+            content: binaryContent
+          }
         }
       }
     },
@@ -615,24 +606,20 @@ export const openApiDocument = {
         operationId: "uploadSnapshotBlob",
         summary: "Upload encrypted snapshot bytes to R2",
         security: [{ bearerAuth: [] }],
+        requestBody: { required: true, content: binaryContent },
         parameters: [
-          {
-            name: "commitId",
-            in: "path",
-            required: true,
-            schema: { $ref: "#/components/schemas/OpaqueId" }
-          },
+          commitIdParameter,
           {
             name: "x-wenvy-repo-id",
             in: "header",
             required: true,
-            schema: { $ref: "#/components/schemas/OpaqueId" }
+            schema: z.toJSONSchema(management.repositoryScope.shape.repoId)
           },
           {
             name: "x-wenvy-branch",
             in: "header",
             required: true,
-            schema: { type: "string", minLength: 1 }
+            schema: z.toJSONSchema(management.branchName)
           },
           {
             name: "x-ciphertext-sha256",
