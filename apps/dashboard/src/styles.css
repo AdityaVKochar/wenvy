@@ -269,3 +269,13 @@ a:hover{ color:var(--ember); }
 .account .sync .email-form{ margin:16px 0; }
 .device-fingerprint{ width:100%; overflow-wrap:anywhere; line-height:1.6; }
 .device b{ overflow-wrap:anywhere; }
+
+.field select {
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--paper);
+  color: var(--ink);
+  font: inherit;
+  min-width: 0;
+  padding: 0.55rem 0.7rem;
+}
