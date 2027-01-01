@@ -127,3 +127,13 @@ rule are denied. Service credentials keep their repository and branch scope
 limits and are evaluated as viewer or editor according to their capabilities.
 Rules that require approval block direct writes until the approval workflow
 is available. Policy changes between authorization and commit return HTTP 409.
+
+## Audit ledger
+
+Organization owners and administrators can query the ledger with
+`GET /v1/manage/audit-events?organizationId=…`. Filters include `from` and `to`
+(inclusive RFC 3339 timestamps), `actorType`, `actorId`, `action`, `targetType`,
+`targetId`, and `result`. Matching events are returned newest first with a default
+page size of 50 and a maximum `limit` of 100. To continue, send `next.beforeTime`
+and `next.beforeId` as query fields alongside the original filters. Responses
+contain event identity, actor identity, action, target, outcome, and time.

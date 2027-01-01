@@ -186,6 +186,13 @@ try {
   first.once("dialog", dialog => dialog.accept());
   await button(first, "Resume account").click();
   await first.getByText("Account resumed.", { exact: true }).waitFor();
+  await first.getByRole("link", { name: "audit" }).click();
+  await first.getByText("service-token.rotate", { exact: true }).waitFor();
+  await first.getByLabel("Action", { exact: true }).fill("fixture.no-match");
+  await button(first, "Apply filters").click();
+  await first.getByText("No matching audit events.").waitFor();
+  await button(first, "Clear filters").click();
+  await first.getByText("service-token.rotate", { exact: true }).waitFor();
   await first.getByRole("link", { name: "account" }).click();
   if (process.env.WENVY_TEST_CLI_ORIGIN) await testCliDevice(first, manage, org, process.env.WENVY_TEST_CLI_ORIGIN, database);
   await manage("invitations", { organizationId: org.id, email: recipient, role: "member" });
@@ -202,6 +209,8 @@ try {
   await invited.getByRole("link", { name: "tokens" }).click();
   await invited.getByText("You need organization admin access to manage service accounts.").waitFor();
   assert.equal(await button(invited, "Create service account").count(), 0);
+  await invited.getByRole("link", { name: "audit" }).click();
+  await invited.getByText("You need organization admin access to view the audit ledger.").waitFor();
   await invited.context().close();
 
   const second = await device();

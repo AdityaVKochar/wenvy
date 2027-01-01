@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from "react";
-import { loadOrganizations, managementRequest, requestMessage, type Organization } from "../management-client";
+import { loadAdminOrganizations, managementRequest, requestMessage, type Organization } from "../management-client";
 
 interface Account { id: string; name: string; status: "active" | "suspended" | "revoked" }
 interface Repository { id: string; name: string }
@@ -237,9 +237,8 @@ export function Service() {
   const [error, setError] = useState("");
   useEffect(() => {
     const controller = new AbortController();
-    loadOrganizations(controller.signal).then(({ organizations }) => {
+    loadAdminOrganizations(controller.signal).then(authorized => {
       if (controller.signal.aborted) return;
-      const authorized = organizations.filter(org => org.role === "owner" || org.role === "admin");
       setOrganizations(authorized);
       setSelected(authorized[0]?.id ?? "");
     }).catch(err => { if (!controller.signal.aborted) setError(requestMessage(err)); });

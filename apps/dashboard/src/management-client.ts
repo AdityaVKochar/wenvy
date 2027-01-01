@@ -31,8 +31,9 @@ export interface Organization {
   role: "owner" | "admin" | "member";
 }
 
-export function loadOrganizations(signal: AbortSignal) {
-  return managementRequest<{ organizations: Organization[] }>("organizations", { signal });
+export async function loadAdminOrganizations(signal: AbortSignal) {
+  const { organizations } = await managementRequest<{ organizations: Organization[] }>("organizations", { signal });
+  return organizations.filter(org => org.role === "owner" || org.role === "admin");
 }
 
 export function requestMessage(error: unknown) {

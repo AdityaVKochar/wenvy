@@ -1,3 +1,4 @@
+import { auditLedgerPage, auditLedgerQuery } from "./audit-ledger.js";
 import { branchPolicyVersionSchema, saveBranchPoliciesSchema } from "./branch-policies.js";
 import * as credentials from "./service-credentials.js";
 import * as devices from "./devices.js";
@@ -89,6 +90,7 @@ export const openApiDocument = {
       }
     },
     schemas: {
+      AuditLedgerPage: z.toJSONSchema(auditLedgerPage),
       BranchPolicyVersion: z.toJSONSchema(branchPolicyVersionSchema),
       RepositoryAccessResponse: z.toJSONSchema(repositoryAccessResponseSchema),
       ErrorResponse: {
@@ -398,6 +400,12 @@ export const openApiDocument = {
     },
     "/v1/manage/service-tokens/rotate": {
       post: dashboardOperation("rotateServiceToken", "Issue a replacement with the same scope", credentials.rotateServiceToken)
+    },
+    "/v1/manage/audit-events": {
+      get: {
+        ...dashboardOperation("listAuditEvents", "Read an organization audit ledger", undefined, auditLedgerQuery),
+        responses: { ...errorResponses, "200": jsonResponse("AuditLedgerPage") }
+      }
     },
     "/v1/manage/teams": {
       get: dashboardOperation("listTeams", "List accessible teams", undefined, management.organizationScope),
