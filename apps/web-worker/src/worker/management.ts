@@ -1,11 +1,12 @@
 import { listBranchPolicies, saveBranchPolicies } from "./persistence/postgres/branch-policies.js";
+import { readAuditLedger } from "./persistence/postgres/audit-ledger.js";
 import type { Hono } from "hono";
 import type { z } from "zod";
 import { sha256Hex } from "@wenvy/domain";
 import {
   cancelInvitation, changeRole, consumeTokenRequestSchema, createOrganization, createTeam,
   issueInvitation, memberScope, organizationScope, createRepository, renameRepository,
-  teamScope, repositoryScope, createBranch, saveBranchPoliciesSchema
+  teamScope, repositoryScope, createBranch, saveBranchPoliciesSchema, auditLedgerQuery
 } from "@wenvy/contracts";
 import { allow, dashboardOnly, dashboardOrigin, randomToken, sessionHash, type WebContext } from "./magic-link.js";
 import { currentWebSession, transaction } from "./persistence/postgres/web-sessions.js";
@@ -70,6 +71,13 @@ export function registerManagement(app: Hono<{ Bindings: WorkerEnv }>) {
       await db.query("INSERT INTO organization_members(organization_id,user_id,role) VALUES ($1,$2,'owner')", [id, userId]);
       return { id, name, slug, userId, role: "owner" };
     });
+  });
+
+  app.get("/v1/manage/audit-events", c => {
+    const input = auditLedgerQuery.parse(c.req.query());
+    c.header("Cache-Control", "private, no-store");
+    return manage(c, "audit.list", { type: "organization", id: input.organizationId },
+      actor => readAuditLedger(actor, input));
   });
 
   app.get("/v1/manage/teams", c => {

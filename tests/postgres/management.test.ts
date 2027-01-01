@@ -492,6 +492,49 @@ describe.skipIf(!url)("management on migrated PostgreSQL", () => {
     expect((await call("owner", list)).branches).toEqual([{ name: "main", headCommit: before.headCommit }]);
     expect(await metadata.pullBranch(ref, {})).toEqual(before);
   });
+  it("paginates a redacted, organization-scoped audit ledger across simultaneous events", async () => {
+    const { organizationId } = await create("audit-ledger");
+    const other = await create("audit-ledger-other", "other");
+    await join({ organizationId }, "viewer", "member");
+    await join({ organizationId }, "admin", "admin");
+    const timestamp = "2025-12-01T12:00:00.123456Z";
+    const oldest = "81000000-0000-4000-8000-000000000001";
+    const middle = "81000000-0000-4000-8000-000000000002";
+    const newest = "81000000-0000-4000-8000-000000000003";
+    const insert = (orgId: string, id: string, time: string) => sql("-c",
+      `INSERT INTO audit_events(id,organization_id,actor_type,actor_service_account_id,action,
+        target_type,target_id,result,metadata,ip_address,user_agent,created_at)
+        VALUES ('` + id + `','` + orgId + `','service_account','fixture-ci','fixture.audit',
+        'repository','fixture','denied','{"token":"fixture-audit-secret"}','192.0.2.1','private agent','` + time + `')`);
+    insert(organizationId, oldest, timestamp);
+    insert(organizationId, middle, timestamp);
+    insert(other.organizationId, newest, timestamp);
+    const path = (query: Record<string, string> = {}) => "audit-events?" + new URLSearchParams({
+      organizationId, from: timestamp, to: timestamp, actorType: "service_account", actorId: "fixture-ci",
+      action: "fixture.audit", targetType: "repository", targetId: "fixture", result: "denied", limit: "1", ...query
+    });
+
+    await call("viewer", path(), undefined, 403);
+    await call("other", path(), undefined, 403);
+    await call("owner", path({ organizationId: other.organizationId }), undefined, 403);
+    await call("owner", path({ beforeTime: timestamp }), undefined, 400);
+    await call("owner", path({ limit: "101" }), undefined, 400);
+    expect(await call("owner", path({ targetId: "absent" }))).toEqual({ events: [], next: null });
+
+    const response = await request("admin", path());
+    expect(response.status).toBe(200);
+    expect(response.headers.get("cache-control")).toBe("private, no-store");
+    const first = await response.json() as Record<string, any>;
+    expect(first.events).toEqual([{ id: middle, createdAt: timestamp, actorType: "service_account",
+      actorId: "fixture-ci", action: "fixture.audit", targetType: "repository", targetId: "fixture", result: "denied" }]);
+    expect(first.next).toEqual({ beforeTime: timestamp, beforeId: middle });
+    insert(organizationId, "81000000-0000-4000-8000-000000000004", timestamp);
+    const second = await call("admin", path(first.next));
+    expect(second.events.map((event: { id: string }) => event.id)).toEqual([oldest]);
+    expect(second.next).toBeNull();
+    expect(JSON.stringify([first, second])).not.toMatch(/fixture-audit-secret|192\.0\.2\.1|private agent/);
+  });
+
   it("stores each audit delivery once and acknowledges only after persistence", async () => {
     const repository = new PostgresAuditEventRepository(url);
     const msg = {
